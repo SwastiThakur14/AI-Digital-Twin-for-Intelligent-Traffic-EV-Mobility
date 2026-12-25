@@ -7,7 +7,7 @@
 
 // Global State
 const state = {
-  apiBase: window.location.protocol === 'file:' ? 'http://127.0.0.1:5000' : window.location.origin,
+  apiBase: 'http://127.0.0.1:5000',
   stations: [],           // Current filtered stations list
   allMapStations: [],     // All stations for geospatial map rendering
   totalStations: 0,
@@ -229,14 +229,14 @@ function renderStatsUI(stats) {
   const swapCount = (stats.charging_types && stats.charging_types['Battery swapping']) || 318;
   const chargingCount = (stats.charging_types && stats.charging_types['Charging']) || 573;
 
-  setText('kpiTotalStations', totalSt.toLocaleString());
-  setText('heroStatStations', totalSt.toLocaleString());
-  setText('navStationCount', totalSt.toLocaleString());
-  setText('kpiTotalPoints', totalPts.toLocaleString());
-  setText('heroStatPoints', totalPts.toLocaleString());
-  setText('heroStatTariff', avgTariff);
-  setText('kpiSwapStations', swapCount.toLocaleString());
-  setText('kpiTotalVendors', totalVendors);
+  animateCounter('kpiTotalStations', totalSt);
+  animateCounter('heroStatStations', totalSt);
+  animateCounter('navStationCount', totalSt);
+  animateCounter('kpiTotalPoints', totalPts);
+  animateCounter('heroStatPoints', totalPts);
+  animateCounter('heroStatTariff', stats.avg_tariff || 15, '₹', 2);
+  animateCounter('kpiSwapStations', swapCount);
+  animateCounter('kpiTotalVendors', totalVendors);
 
   // Vendor Progress Bars on Dashboard
   const vendorListEl = document.getElementById('dashboardVendorList');
@@ -271,8 +271,14 @@ function renderStatsUI(stats) {
   if (barCharging && barSwap) {
     barCharging.style.width = `${chargingPct}%`;
     barCharging.textContent = `${chargingPct}% Plug-in`;
+    barCharging.dataset.tooltip = `${chargingCount} plug-in stations - ${chargingPct}%`;
+    barCharging.setAttribute('aria-label', barCharging.dataset.tooltip);
+    barCharging.setAttribute('tabindex', '0');
     barSwap.style.width = `${swapPct}%`;
     barSwap.textContent = `${swapPct}% Swapping`;
+    barSwap.dataset.tooltip = `${swapCount} battery-swap stations - ${swapPct}%`;
+    barSwap.setAttribute('aria-label', barSwap.dataset.tooltip);
+    barSwap.setAttribute('tabindex', '0');
   }
   setText('analyticsChargingCount', `${chargingCount} Stations`);
   setText('analyticsSwapCount', `${swapCount} Stations`);
@@ -284,6 +290,9 @@ function renderStatsUI(stats) {
     stats.top_charger_types.forEach(p => {
       const item = document.createElement('div');
       item.className = 'plug-item';
+      item.dataset.tooltip = `${p.count} registered hubs use ${p.type}`;
+      item.setAttribute('aria-label', item.dataset.tooltip);
+      item.setAttribute('tabindex', '0');
       item.innerHTML = `
         <span class="plug-name"><i class="fa-solid fa-plug"></i> ${escapeHtml(p.type)}</span>
         <span class="plug-count">${p.count} hubs</span>
@@ -744,8 +753,8 @@ function renderMapMarkers(stations) {
     miniSample.forEach(m => {
       L.circleMarker(m.getLatLng(), {
         radius: 4,
-        fillColor: '#14B8A6',
-        color: '#0B192C',
+        fillColor: '#C5A46D',
+        color: '#202124',
         weight: 1,
         fillOpacity: 0.8
       }).addTo(state.miniMapMarkerLayer);
@@ -1188,6 +1197,36 @@ function setLayoutMode(mode) {
 function setText(elementId, text) {
   const el = document.getElementById(elementId);
   if (el) el.textContent = text;
+}
+
+function animateCounter(elementId, value, prefix = '', fractionDigits = 0) {
+  const element = document.getElementById(elementId);
+  const numericValue = Number(value);
+  if (!element || !Number.isFinite(numericValue)) return;
+
+  const formatter = new Intl.NumberFormat('en-IN', {
+    minimumFractionDigits: fractionDigits,
+    maximumFractionDigits: fractionDigits
+  });
+  const formattedValue = amount => `${prefix}${formatter.format(amount)}`;
+
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    element.textContent = formattedValue(numericValue);
+    return;
+  }
+
+  const startTime = performance.now();
+  const duration = 720;
+  const updateCounter = currentTime => {
+    const progress = Math.min((currentTime - startTime) / duration, 1);
+    const easedProgress = 1 - Math.pow(1 - progress, 3);
+    const currentValue = numericValue * easedProgress;
+    element.textContent = formattedValue(fractionDigits ? currentValue : Math.round(currentValue));
+
+    if (progress < 1) requestAnimationFrame(updateCounter);
+  };
+
+  requestAnimationFrame(updateCounter);
 }
 
 function escapeHtml(unsafe) {
