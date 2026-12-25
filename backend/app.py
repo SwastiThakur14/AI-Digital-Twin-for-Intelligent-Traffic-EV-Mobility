@@ -24,6 +24,7 @@ PROJECT_ROOT = os.path.abspath(os.path.join(BACKEND_DIR, ".."))
 FRONTEND_DIR = os.path.join(PROJECT_ROOT, "frontend")
 DATA_DIR = os.path.join(PROJECT_ROOT, "data")
 CSV_PATH = os.path.join(DATA_DIR, "delhi_ev_stations.csv")
+OSM_PBF_PATH = os.path.join(DATA_DIR, "northern-zone-261222.osm.pbf")
 
 app = Flask(__name__, static_folder=FRONTEND_DIR)
 CORS(app)
@@ -420,6 +421,22 @@ def get_filters():
         "charging_types": charging_types,
         "cities": cities,
         "staff_statuses": staff_statuses
+    })
+
+
+@app.route("/api/map/source", methods=["GET"])
+def get_map_source():
+    """Return the local OSM source metadata used by the geospatial layer."""
+    exists = os.path.exists(OSM_PBF_PATH)
+    return jsonify({
+        "source": "OpenStreetMap",
+        "format": "osm.pbf",
+        "file_name": os.path.basename(OSM_PBF_PATH),
+        "file_available": exists,
+        "file_size_bytes": os.path.getsize(OSM_PBF_PATH) if exists else 0,
+        "purpose": "Offline OpenStreetMap source data for the Delhi/Northern India region",
+        "tile_provider": "OpenStreetMap Standard Tiles",
+        "coverage_note": "The PBF is stored as the regional OSM source; Leaflet renders map tiles from a public tile provider."
     })
 
 

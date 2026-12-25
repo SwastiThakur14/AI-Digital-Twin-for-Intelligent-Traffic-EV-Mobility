@@ -27,8 +27,10 @@ const state = {
   isApiOnline: false,
   map: null,
   miniMap: null,
+  miniMapMarkerLayer: null,
   markerClusterGroup: null,
   markersMap: new Map(), // station_id -> leaflet marker
+  mapSource: null,
   activeViewMode: 'split'
 };
 
@@ -65,6 +67,7 @@ async function checkApiHealthAndBootstrap() {
         fetchDashboardStats(),
         fetchFilterOptions(),
         fetchAllMapStations(),
+        fetchMapSource(),
         fetchStations(1)
       ]);
     } else {
@@ -135,11 +138,15 @@ async function fetchStations(page = 1) {
 
     state.stations = data.stations || [];
     state.totalStations = data.total || 0;
+    // Keep the map in sync with the same active filters as the station list.
+    renderMapMarkers(getFilteredMapStations());
+    updateTopOperatorButtons();
     state.totalPages = data.total_pages || 1;
 
     renderStationCards(state.stations);
     renderPagination();
     updateFilterStatsBadge();
+    syncMapWithFilteredStations();
   } catch (err) {
     console.error('Error fetching stations:', err);
     renderCardsError('Failed to load stations. Please verify backend is running.');
@@ -157,7 +164,7 @@ async function fetchAllMapStations() {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     state.allMapStations = data.stations || [];
-    renderMapMarkers(state.allMapStations);
+    renderMapMarkers(getFilteredMapStations());
   } catch (err) {
     console.error('Error fetching map points:', err);
   }
@@ -191,6 +198,16 @@ async function fetchFilterOptions() {
     populateFilterDropdowns(filters);
   } catch (err) {
     console.error('Error fetching filter options:', err);
+  }
+}
+
+async function fetchMapSource() {
+  try {
+    const res = await fetch(`${state.apiBase}/api/map/source`);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    state.mapSource = await res.json();
+  } catch (err) {
+    console.warn('Map source metadata unavailable:', err);
   }
 }
 
@@ -398,6 +415,19 @@ function renderStationCards(stations) {
       openStationDrawer(st.station_id);
     });
 
+    card.addEventListener('mouseenter', () => {
+      const marker = state.markersMap.get(st.station_id);
+      if (marker) {
+        card.classList.add('active-marker-card');
+        marker.openPopup();
+        state.map?.panTo(marker.getLatLng(), { animate: true });
+      }
+    });
+
+    card.addEventListener('mouseleave', () => {
+      card.classList.remove('active-marker-card');
+    });
+
     container.appendChild(card);
   });
 }
@@ -578,10 +608,10 @@ function initMaps() {
       minZoom: 9
     });
 
-    // Modern CartoDB Positron clean map tiles (White/Navy theme matched)
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/attributions">CARTO</a>',
-      subdomains: 'abcd',
+    // OpenStreetMap standard tiles are used for reliable road/locality context.
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      subdomains: 'abc',
       maxZoom: 19
     }).addTo(state.map);
 
@@ -618,16 +648,41 @@ function initMaps() {
       attributionControl: false
     });
 
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
-      subdomains: 'abcd',
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      subdomains: 'abc',
       maxZoom: 18
     }).addTo(state.miniMap);
+    state.miniMapMarkerLayer = L.layerGroup().addTo(state.miniMap);
   }
 }
 
 /**
  * Render station markers on Leaflet map
  */
+function getFilteredMapStations() {
+  const f = state.activeFilters;
+  const includes = (value, query) => String(value ?? '').toLowerCase().includes(String(query).toLowerCase());
+  return state.allMapStations.filter(st => {
+    if (f.vendor !== 'All' && !includes(st.vendor, f.vendor)) return false;
+    if (f.charging_type !== 'All' && !includes(st.charging_type, f.charging_type)) return false;
+    if (f.charger_type !== 'All' && !includes(st.charger_type, f.charger_type)) return false;
+    if (f.staff !== 'All' && !includes(st.staff_status, f.staff)) return false;
+    if (f.search) {
+      const haystack = [st.station_name, st.address, st.vendor, st.postal_code, st.charger_type, st.city].join(' ').toLowerCase();
+      if (!haystack.includes(f.search.toLowerCase())) return false;
+    }
+    return true;
+  });
+}
+
+function updateTopOperatorButtons() {
+  document.querySelectorAll('.op-chip[data-vendor]').forEach(button => {
+    const active = state.activeFilters.vendor.toLowerCase() === button.dataset.vendor.toLowerCase();
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+}
+
 function renderMapMarkers(stations) {
   if (!state.map || !state.markerClusterGroup) return;
 
@@ -681,7 +736,10 @@ function renderMapMarkers(stations) {
   state.markerClusterGroup.addLayers(validMarkers);
 
   // Also add sample preview markers to mini map on dashboard
-  if (state.miniMap && validMarkers.length > 0) {
+  if (state.miniMapMarkerLayer) {
+    state.miniMapMarkerLayer.clearLayers();
+  }
+  if (state.miniMap && state.miniMapMarkerLayer && validMarkers.length > 0) {
     const miniSample = validMarkers.slice(0, 80);
     miniSample.forEach(m => {
       L.circleMarker(m.getLatLng(), {
@@ -690,9 +748,41 @@ function renderMapMarkers(stations) {
         color: '#0B192C',
         weight: 1,
         fillOpacity: 0.8
-      }).addTo(state.miniMap);
+      }).addTo(state.miniMapMarkerLayer);
     });
   }
+}
+
+function syncMapWithFilteredStations() {
+  if (!state.map) return;
+
+  const filteredStations = getFilteredMapStations();
+  const markerEntries = filteredStations
+    .map(station => [station, state.markersMap.get(station.station_id)])
+    .filter(([, marker]) => Boolean(marker));
+
+  if (markerEntries.length === 0) {
+    if (state.activeFilters.search) {
+      showToast(`No map locations found for "${state.activeFilters.search}"`, 'warning');
+    }
+    return;
+  }
+
+  setTimeout(() => {
+    state.map.invalidateSize();
+    if (markerEntries.length === 1) {
+      const [station, marker] = markerEntries[0];
+      state.map.setView(marker.getLatLng(), 15, { animate: true });
+      marker.openPopup();
+      document.querySelectorAll('.station-card').forEach(card => card.classList.remove('active-marker-card'));
+      document.getElementById(`card-${station.station_id}`)?.classList.add('active-marker-card');
+    } else if (state.activeFilters.search || state.activeFilters.vendor !== 'All' ||
+               state.activeFilters.charging_type !== 'All' || state.activeFilters.charger_type !== 'All' ||
+               state.activeFilters.staff !== 'All') {
+      const bounds = L.latLngBounds(markerEntries.map(([, marker]) => marker.getLatLng()));
+      state.map.fitBounds(bounds, { padding: [35, 35], maxZoom: 15, animate: true });
+    }
+  }, 220);
 }
 
 /**
@@ -895,6 +985,19 @@ function initSearchAndFilters() {
   const resetBtn = document.getElementById('resetFiltersBtn');
   const sortSelect = document.getElementById('sortSelector');
 
+  // Top Operators quick filters use the exact vendor values from the dataset.
+  document.querySelectorAll('.op-chip[data-vendor]').forEach(button => {
+    button.addEventListener('click', () => {
+      const selectedVendor = button.dataset.vendor;
+      state.activeFilters.vendor = state.activeFilters.vendor.toLowerCase() === selectedVendor.toLowerCase()
+        ? 'All' : selectedVendor;
+      if (vendorSelect) vendorSelect.value = state.activeFilters.vendor;
+      updateTopOperatorButtons();
+      switchView('explorer');
+      fetchStations(1);
+    });
+  });
+
   // Debounced Search Sync
   let debounceTimer = null;
   const handleSearch = (val) => {
@@ -925,6 +1028,7 @@ function initSearchAndFilters() {
   // Dropdown Filter Change Handlers
   vendorSelect?.addEventListener('change', (e) => {
     state.activeFilters.vendor = e.target.value;
+    updateTopOperatorButtons();
     fetchStations(1);
   });
 
@@ -977,6 +1081,8 @@ function resetAllFilters() {
   if (cSelect) cSelect.value = 'All';
   if (ctSelect) ctSelect.value = 'All';
   if (stSelect) stSelect.value = 'All';
+  updateTopOperatorButtons();
+  renderMapMarkers(getFilteredMapStations());
 
   showToast('Filters reset to default', 'info');
   fetchStations(1);

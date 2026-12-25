@@ -372,13 +372,27 @@ html, body {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  cursor: default;
+  cursor: pointer;
+  border: 1px solid transparent;
+  font-family: inherit;
   transition: var(--transition);
 }
 
 .op-chip:hover {
   background: rgba(20, 184, 166, 0.2);
   color: #FFFFFF;
+}
+
+.op-chip.active {
+  background: rgba(20, 184, 166, 0.24);
+  border-color: var(--teal-400);
+  color: #FFFFFF;
+  box-shadow: 0 0 0 1px rgba(20, 184, 166, 0.12);
+}
+
+.op-chip:focus-visible {
+  outline: 2px solid var(--teal-400);
+  outline-offset: 2px;
 }
 
 .op-chip i {
