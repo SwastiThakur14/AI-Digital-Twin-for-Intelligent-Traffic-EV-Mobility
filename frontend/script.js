@@ -7,7 +7,7 @@
 
 // Global State
 const state = {
-  apiBase: 'http://127.0.0.1:5000',
+  apiBase: window.location.origin,
   stations: [],           // Current filtered stations list
   allMapStations: [],     // All stations for geospatial map rendering
   totalStations: 0,
